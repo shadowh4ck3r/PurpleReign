@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 
 use iced::Length::Fill;
 use iced::widget::operation::{focus_next,focus_previous};
-use iced::widget::{button, column, container, pick_list, row, stack, text};
+use iced::widget::{button, column, container, image, pick_list, row, stack, text};
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, Key, key};
 use iced::window;
@@ -975,7 +975,7 @@ impl Impactor {
         style::rail(
             column![
                 container(text("")).height(top),
-                text("PurpleReign").size(20).color(style::LILAC),
+                brand(),
                 container(text("")).height(10),
                 item(appearance::WRENCH, "Workbench", T::Main),
                 item(appearance::FILE, "Recipe", T::Installer),
@@ -1168,4 +1168,21 @@ impl Impactor {
             Task::none()
         }
     }
+}
+
+/// The name in the rail, with the app icon standing in for the "u".
+fn brand<'a>() -> Element<'a, Message> {
+    static ICON: std::sync::OnceLock<image::Handle> = std::sync::OnceLock::new();
+    let icon = ICON
+        .get_or_init(|| image::Handle::from_bytes(include_bytes!("./brand.png").as_slice()));
+    let part = |value| text(value).size(22).color(style::LILAC);
+
+    row![
+        part("P"),
+        image(icon.clone()).height(28),
+        part("rpleReign"),
+    ]
+    .spacing(0)
+    .align_y(iced::Center)
+    .into()
 }
