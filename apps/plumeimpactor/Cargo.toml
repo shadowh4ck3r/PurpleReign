@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+omnisette = { path = "../../3rdparty/omnisette", features = ["remote-anisette-v3"] }
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

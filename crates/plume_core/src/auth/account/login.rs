@@ -213,13 +213,16 @@ impl Account {
             match check_error(&res) {
                 Ok(()) => break (res, anisette),
                 // -29004 refuses this Anisette identity, so provision a new one.
-                Err(Error::AuthSrpWithMessage(-29004, _)) if refused < MAX_REFUSED_IDENTITIES => {
+                Err(Error::AuthSrpWithMessage(-29004, _))
+                    if refused < MAX_REFUSED_IDENTITIES
+                        && omnisette::identity::discard_refused(
+                            anisette.config.configuration_path(),
+                        ) =>
+                {
                     refused += 1;
                     log::warn!(
                         "Apple refused the Anisette identity, trying another ({refused}/{MAX_REFUSED_IDENTITIES})"
                     );
-                    let state = anisette.config.configuration_path().join("state-v2.plist");
-                    let _ = std::fs::remove_file(state);
                     let fresh = anisette.refresh().await?;
                     *self.anisette.lock().await = fresh;
                 }

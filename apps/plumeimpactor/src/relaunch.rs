@@ -6,9 +6,9 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 const RELAUNCH_SIGNAL: &[u8] = b"show";
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-const RELAUNCH_PORT_FILE: &str = "relaunch.port";
+const RELAUNCH_PORT_FILE: &str = "purplereign.port";
 #[cfg(target_os = "macos")]
-const SINGLE_INSTANCE_FILE: &str = "single-instance.lock";
+const SINGLE_INSTANCE_FILE: &str = "purplereign.lock";
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn relaunch_port_path() -> std::path::PathBuf {

@@ -6,7 +6,7 @@ use iced::Task;
 use iced::widget::{button, column, container, row, text};
 use rust_i18n::t;
 
-use crate::appearance;
+use crate::{appearance, appearance::style};
 
 type ProgressReceiver = Arc<Mutex<mpsc::Receiver<(String, i32)>>>;
 
@@ -111,7 +111,7 @@ impl ProgressScreen {
         .spacing(appearance::THEME_PADDING);
 
         column![
-            container(screen_content).width(Fill).height(Fill),
+            container(style::card(screen_content.height(260))).width(Fill).height(Fill),
             self.view_buttons()
         ]
         .into()

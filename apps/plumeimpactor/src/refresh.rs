@@ -158,7 +158,7 @@ impl RefreshDaemon {
         log::info!("Starting refresh for app at {:?}", app.path);
 
         notify_rust::Notification::new()
-            .summary("Impactor")
+            .summary("PurpleReign")
             .body(&format!(
                 "Started refreshing {} for {}",
                 app.name.as_deref().unwrap_or("???"),
@@ -242,7 +242,7 @@ impl RefreshDaemon {
         log::info!("Successfully refreshed app at {:?}", app.path);
 
         notify_rust::Notification::new()
-            .summary("Impactor")
+            .summary("PurpleReign")
             .body(&format!(
                 "Successfully refreshed {} for {}",
                 app.name.as_deref().unwrap_or("???"),

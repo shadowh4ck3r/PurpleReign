@@ -122,6 +122,7 @@ impl LoginWindow {
             }
             Message::LoginSuccess(account) => {
                 self.login_error = None;
+                omnisette::identity::mark_accepted(&crate::defaults::get_data_path());
                 let path = crate::defaults::get_data_path().join("accounts.json");
 
                 if let Ok(mut store) = tokio::runtime::Runtime::new()
@@ -140,14 +141,11 @@ impl LoginWindow {
             }
             Message::LoginFailed(error) => {
                 self.is_logging_in = false;
-                if self.show_two_factor {
-                    self.two_factor_error = Some(error);
-                    self.login_error = None;
-                } else {
-                    self.two_factor_code.clear();
-                    self.two_factor_error = None;
-                    self.login_error = Some(error);
-                }
+                // The attempt is over either way, so return to the password step.
+                self.show_two_factor = false;
+                self.two_factor_code.clear();
+                self.two_factor_error = None;
+                self.login_error = Some(error);
                 self.two_factor_tx = None;
                 Task::none()
             }
@@ -163,10 +161,16 @@ impl LoginWindow {
                     return Task::none();
                 }
 
-                if let Some(tx) = &self.two_factor_tx {
-                    let _ = tx.send(Ok(TwoFactorAction::SubmitCode(code)));
+                let sent = self
+                    .two_factor_tx
+                    .as_ref()
+                    .is_some_and(|tx| tx.send(Ok(TwoFactorAction::SubmitCode(code))).is_ok());
+                if sent {
+                    self.is_logging_in = true;
+                } else {
+                    self.show_two_factor = false;
+                    self.login_error = Some("Sign-in ended. Enter your password again.".into());
                 }
-                self.is_logging_in = true;
                 Task::none()
             }
             Message::SendCodeViaSms(phone_id) => {

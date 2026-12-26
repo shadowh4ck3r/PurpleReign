@@ -2,6 +2,8 @@ pub(crate) mod general;
 mod package;
 mod progress;
 pub(crate) mod settings;
+mod recents;
+mod status;
 mod utilties;
 mod windows;
 
@@ -20,7 +22,7 @@ use plume_utils::{Device, SignerOptions};
 
 use crate::subscriptions;
 use crate::tray::ImpactorTray;
-use crate::{appearance, defaults};
+use crate::{appearance, appearance::style, defaults};
 use windows::login_window;
 
 static REFRESH_DAEMON_DEVICES: std::sync::OnceLock<crate::refresh::ConnectedDevices> =
@@ -78,6 +80,8 @@ pub enum Message {
     SettingsScreen(settings::Message),
     InstallerScreen(package::Message),
     ProgressScreen(progress::Message),
+    StatusScreen(status::Message),
+    OpenTab(ImpactorScreenType),
     CertificateResetRequested(crate::certificate_reset::ConfirmationRequest),
     ConfirmCertificateReset,
     CancelCertificateReset,
@@ -108,6 +112,8 @@ pub enum ImpactorScreenType {
     Settings,
     Installer,
     Progress,
+    Status,
+    Recent,
 }
 
 enum ImpactorScreen {
@@ -116,6 +122,8 @@ enum ImpactorScreen {
     Settings(settings::SettingsScreen),
     Installer(package::PackageScreen),
     Progress(progress::ProgressScreen),
+    Status(status::StatusScreen),
+    Recent,
 }
 
 impl Impactor {
@@ -286,6 +294,40 @@ impl Impactor {
                 Task::none()
             }
 
+            Message::OpenTab(tab) => {
+                if matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing) {
+                    return Task::none();
+                }
+                // Keep the loaded app while looking at other tabs.
+                let previous = std::mem::replace(&mut self.current_screen, ImpactorScreen::Recent);
+                if let ImpactorScreen::Installer(installer) = previous {
+                    self.installer_screen = Some(installer);
+                }
+                self.previous_screen = None;
+                match tab {
+                    ImpactorScreenType::Installer => {
+                        let installer = self.installer_screen.take().unwrap_or_else(|| {
+                            package::PackageScreen::new(None, SignerOptions::default())
+                        });
+                        self.current_screen = ImpactorScreen::Installer(installer);
+                    }
+                    ImpactorScreenType::Status => {
+                        self.current_screen = ImpactorScreen::Status(Default::default());
+                        return Task::done(Message::StatusScreen(status::Message::Check));
+                    }
+                    ImpactorScreenType::Recent => {}
+                    other => self.navigate_to_screen(other),
+                }
+                Task::none()
+            }
+            Message::StatusScreen(msg) => {
+                if let ImpactorScreen::Status(ref mut screen) = self.current_screen {
+                    screen.update(msg).map(Message::StatusScreen)
+                } else {
+                    Task::none()
+                }
+            }
+
             Message::TabPressed { shift } => {
                 if shift {
                     focus_previous()
@@ -300,6 +342,7 @@ impl Impactor {
                     ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
                     ImpactorScreen::Settings(_) => return Task::none(),
                     ImpactorScreen::Progress(_) => return Task::none(),
+                    ImpactorScreen::Status(_) | ImpactorScreen::Recent => return Task::none(),
                 };
 
                 self.navigate_to_screen(next_screen);
@@ -307,11 +350,16 @@ impl Impactor {
             }
             Message::PreviousScreen => match &self.current_screen {
                 ImpactorScreen::Main(_) => Task::none(),
+                ImpactorScreen::Status(_) | ImpactorScreen::Recent => {
+                    self.navigate_to_screen(ImpactorScreenType::Main);
+                    Task::none()
+                }
                 ImpactorScreen::Utilities(_) => {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
                 }
-                ImpactorScreen::Installer(_) => {
+                ImpactorScreen::Installer(installer) => {
+                    Self::cleanup_package_stage(installer);
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
                 }
@@ -464,6 +512,9 @@ impl Impactor {
                     if let general::Message::NavigateToInstaller(package) = msg {
                         let mut options = SignerOptions::default();
                         package.load_into_signer_options(&mut options);
+                        if let Some(stale) = self.installer_screen.take() {
+                            Self::cleanup_package_stage(&stale);
+                        }
                         self.current_screen = ImpactorScreen::Installer(
                             package::PackageScreen::new(Some(package), options),
                         );
@@ -719,7 +770,7 @@ impl Impactor {
                                                     e
                                                 );
                                                 notify_rust::Notification::new()
-                                                    .summary("Impactor")
+                                                    .summary("PurpleReign")
                                                     .body(&format!(
                                                         "Failed to refresh {} for {}: {}",
                                                         app.name.as_deref().unwrap_or("???"),
@@ -867,12 +918,13 @@ impl Impactor {
         }
 
         let has_device = self.selected_device.is_some();
-        let screen_content = self.view_current_screen(has_device);
-        let top_bar = self.view_top_bar();
-        let base: Element<'_, Message> =
-            container(column(vec![top_bar, screen_content]).spacing(appearance::THEME_PADDING))
-                .padding(appearance::THEME_PADDING)
-                .into();
+        let page = column![self.view_top_bar(), self.view_current_screen(has_device)]
+            .spacing(14);
+        let base: Element<'_, Message> = row![
+            self.view_rail(),
+            container(page).padding([18, 24]).width(Fill).height(Fill),
+        ]
+        .into();
 
         if self.certificate_reset_queue.front().is_some() {
             stack![base, self.view_certificate_reset_prompt()].into()
@@ -883,7 +935,9 @@ impl Impactor {
 
     fn view_current_screen(&self, has_device: bool) -> Element<'_, Message> {
         match &self.current_screen {
-            ImpactorScreen::Main(screen) => screen.view().map(Message::MainScreen),
+            ImpactorScreen::Main(screen) => screen
+                .view(self.selected_device.as_ref())
+                .map(Message::MainScreen),
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
             ImpactorScreen::Settings(screen) => screen
                 .view(&self.account_store, &self.selected_locale)
@@ -892,47 +946,61 @@ impl Impactor {
                 screen.view(has_device).map(Message::InstallerScreen)
             }
             ImpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
+            ImpactorScreen::Status(screen) => screen.view().map(Message::StatusScreen),
+            ImpactorScreen::Recent => recents::view(),
         }
+    }
+
+    fn view_rail(&self) -> Element<'_, Message> {
+        use ImpactorScreenType as T;
+        let current = match &self.current_screen {
+            ImpactorScreen::Main(_) | ImpactorScreen::Utilities(_) => T::Main,
+            ImpactorScreen::Installer(_) | ImpactorScreen::Progress(_) => T::Installer,
+            ImpactorScreen::Settings(_) => T::Settings,
+            ImpactorScreen::Status(_) => T::Status,
+            ImpactorScreen::Recent => T::Recent,
+        };
+        let busy = matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing);
+        let item = |icon, name: &'static str, tab: T| {
+            button(row![appearance::icon(icon), text(name).size(14)].spacing(10))
+                .on_press_maybe((!busy).then(|| Message::OpenTab(tab.clone())))
+                .style(style::nav_button(current == tab))
+                .padding([10, 12])
+                .width(Fill)
+        };
+
+        // Room for the macOS window buttons, which sit over the rail.
+        let top = if cfg!(target_os = "macos") { 22.0 } else { 0.0 };
+
+        style::rail(
+            column![
+                container(text("")).height(top),
+                text("PurpleReign").size(20).color(style::LILAC),
+                container(text("")).height(10),
+                item(appearance::WRENCH, "Workbench", T::Main),
+                item(appearance::FILE, "Recipe", T::Installer),
+                item(appearance::GEAR, "Accounts", T::Settings),
+                item(appearance::STAR, "Apple status", T::Status),
+                item(appearance::DOWNLOAD, "Recent apps", T::Recent),
+                container(text("")).height(Fill),
+                style::muted(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+            ]
+            .spacing(6),
+        )
+        .into()
     }
 
     fn view_top_bar(&self) -> Element<'_, Message> {
         let device_names: Vec<String> = self.devices.iter().map(|d| d.to_string()).collect();
-        let selected_device_name = self.selected_device.as_ref().map(|d| d.to_string());
-        let placeholder_str = selected_device_name
-            .as_ref()
-            .map(String::as_str)
-            .unwrap_or("No Device");
+        let selected = self.selected_device.as_ref().map(|d| d.to_string());
 
-        let right_button = if matches!(self.current_screen, ImpactorScreen::Settings(_)) {
-            button(appearance::icon(appearance::CHEVRON_BACK))
-                .on_press(Message::PreviousScreen)
-                .style(appearance::s_button)
-        } else if matches!(self.current_screen, ImpactorScreen::Utilities(_)) {
-            button(appearance::icon(appearance::CHEVRON_BACK))
-                .on_press(Message::PreviousScreen)
-                .style(appearance::s_button)
-        } else {
-            button(appearance::icon(appearance::GEAR))
-                .style(appearance::s_button)
-                .on_press(Message::NavigateToScreen(ImpactorScreenType::Settings))
-        };
-
-        container(
-            row![
-                container(text("")).width(Fill),
-                pick_list(
-                    device_names,
-                    selected_device_name.clone(),
-                    Message::ComboBoxSelected
-                )
+        row![
+            container(text("")).width(Fill),
+            pick_list(device_names, selected, Message::ComboBoxSelected)
                 .style(appearance::s_pick_list)
-                .placeholder(placeholder_str)
+                .placeholder("No device")
                 .width(250),
-                right_button
-            ]
-            .spacing(appearance::THEME_PADDING),
-        )
-        .width(Fill)
+        ]
         .into()
     }
 
@@ -990,13 +1058,6 @@ impl Impactor {
     fn navigate_to_screen(&mut self, screen_type: ImpactorScreenType) {
         match screen_type {
             ImpactorScreenType::Main => {
-                if let ImpactorScreen::Installer(installer) = &self.current_screen {
-                    Self::cleanup_package_stage(installer);
-                }
-                if let Some(installer) = self.installer_screen.take() {
-                    Self::cleanup_package_stage(&installer);
-                }
-
                 self.current_screen = ImpactorScreen::Main(general::GeneralScreen::new());
             }
             ImpactorScreenType::Utilities => {
@@ -1053,6 +1114,30 @@ impl Impactor {
                 }
             }
 
+            use plume_utils::PlistInfoTrait;
+            let entry = crate::recent::Entry {
+                name: options
+                    .custom_name
+                    .clone()
+                    .or_else(|| package.get_name())
+                    .unwrap_or_else(|| "App".to_string()),
+                bundle_id: options
+                    .custom_identifier
+                    .clone()
+                    .or_else(|| package.get_bundle_identifier())
+                    .unwrap_or_default(),
+                version: options
+                    .custom_version
+                    .clone()
+                    .or_else(|| package.get_version())
+                    .unwrap_or_default(),
+                device: device
+                    .as_ref()
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| "Exported".to_string()),
+                when: chrono::Utc::now(),
+            };
+
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Runtime::new().unwrap();
                 let tx_error = tx.clone();
@@ -1068,6 +1153,7 @@ impl Impactor {
                     .await
                     {
                         Ok(_) => {
+                            crate::recent::record(entry);
                             let _ = tx.send(("Installation complete!".to_string(), 100));
                         }
                         Err(e) => {

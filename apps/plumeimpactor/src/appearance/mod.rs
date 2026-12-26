@@ -3,6 +3,7 @@ use iced::{Color, Theme, color};
 mod button;
 mod fonts;
 mod picklist;
+pub(crate) mod style;
 
 pub(crate) use button::{p_button, s_button};
 #[allow(unused)]
@@ -12,14 +13,14 @@ pub(crate) use fonts::{
 };
 pub(crate) use picklist::s_pick_list;
 
-pub(crate) const THEME_CORNER_RADIUS: f32 = 4.0;
-pub(crate) const THEME_FONT_SIZE: f32 = 12.0;
+pub(crate) const THEME_CORNER_RADIUS: f32 = 9.0;
+pub(crate) const THEME_FONT_SIZE: f32 = 13.0;
 pub(crate) const THEME_PADDING: f32 = 9.0;
 pub(crate) const THEME_ICON_SIZE: f32 = 12.0;
 
 pub(crate) fn p_font() -> iced::Font {
     iced::Font {
-        family: iced::font::Family::Name("Hack".into()),
+        family: iced::font::Family::SansSerif,
         weight: iced::font::Weight::Normal,
         stretch: iced::font::Stretch::Normal,
         style: iced::font::Style::Normal,

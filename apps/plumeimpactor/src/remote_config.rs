@@ -1,16 +1,48 @@
 //! Settings that can change without a rebuild, read from client-config.json on GitHub.
 
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path, sync::OnceLock, time::Duration};
+
+use omnisette::{adi_proxy, identity};
 
 const URL: &str =
     "https://raw.githubusercontent.com/shadowh4ck3r/PurpleReign/main/client-config.json";
 
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Clone, Debug)]
 #[serde(default)]
-struct Config {
-    anisette_servers: Vec<String>,
-    client_info: String,
-    user_agent: String,
+pub struct Config {
+    pub min_version: String,
+    pub client_info: String,
+    pub user_agent: String,
+    pub anisette_servers: Vec<String>,
+    pub enforce_persistent_device_id: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            min_version: String::new(),
+            client_info: String::new(),
+            user_agent: String::new(),
+            anisette_servers: Vec::new(),
+            enforce_persistent_device_id: true,
+        }
+    }
+}
+
+/// What this launch ended up using.
+#[derive(Debug)]
+pub struct Active {
+    pub source: &'static str,
+    pub servers: Vec<String>,
+    pub identity: identity::ClientStrings,
+    pub locked: bool,
+    pub update_required: Option<String>,
+}
+
+static ACTIVE: OnceLock<Active> = OnceLock::new();
+
+pub fn active() -> Option<&'static Active> {
+    ACTIVE.get()
 }
 
 fn fetch() -> Option<String> {
@@ -20,7 +52,7 @@ fn fetch() -> Option<String> {
         .ok()?;
     rt.block_on(async {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(5))
             .build()
             .ok()?;
         let response = client.get(URL).send().await.ok()?;
@@ -28,43 +60,65 @@ fn fetch() -> Option<String> {
     })
 }
 
-/// Fetches the config (or uses the last good copy) and exports it for the sign-in code.
-/// Variables already set by the user win.
+fn parse(text: &str) -> Option<Config> {
+    serde_json::from_str(text).ok()
+}
+
+fn version(v: &str) -> Vec<u32> {
+    v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+fn or_default(value: &str, default: &str) -> String {
+    if value.is_empty() { default } else { value }.to_string()
+}
+
+/// Fetches the config (or the last good copy) and exports it for the sign-in code.
+/// Must run before any thread is started.
 pub fn apply(data_dir: &Path) {
     let cache = data_dir.join("client-config.json");
-    let remote = fetch().filter(|t| serde_json::from_str::<Config>(t).is_ok());
-    if let Some(text) = &remote {
+    let online = fetch().filter(|t| parse(t).is_some());
+    if let Some(text) = &online {
         let _ = fs::write(&cache, text);
     }
-    let Some(config) = remote
-        .or_else(|| fs::read_to_string(&cache).ok())
-        .and_then(|t| serde_json::from_str::<Config>(&t).ok())
-    else {
-        return;
+    let (source, config) = match online.as_deref().and_then(parse) {
+        Some(config) => ("GitHub", config),
+        None => match fs::read_to_string(&cache).ok().as_deref().and_then(parse) {
+            Some(config) => ("Saved copy (offline)", config),
+            None => ("Built in", Config::default()),
+        },
     };
 
-    let servers: Vec<&str> = config
+    let wanted = identity::ClientStrings {
+        client_info: or_default(&config.client_info, adi_proxy::LOOKUP_CLIENT_INFO),
+        user_agent: or_default(&config.user_agent, adi_proxy::GSA_USER_AGENT),
+    };
+    let strings = identity::pin(data_dir, wanted, config.enforce_persistent_device_id);
+
+    let servers: Vec<String> = config
         .anisette_servers
         .iter()
-        .map(String::as_str)
         .filter(|u| u.starts_with("https://"))
+        .cloned()
         .collect();
 
     set("IMPACTOR_ANISETTE_URL", &servers.join(","));
-    set("IMPACTOR_CLIENT_INFO", &config.client_info);
-    set("IMPACTOR_USER_AGENT", &config.user_agent);
+    set("IMPACTOR_CLIENT_INFO", &strings.client_info);
+    set("IMPACTOR_USER_AGENT", &strings.user_agent);
 
-    // A device identity only works with the client it was set up as.
-    let marker = data_dir.join("client-info.used");
-    let previous = fs::read_to_string(&marker).unwrap_or_default();
-    if previous != config.client_info {
-        let _ = fs::remove_file(data_dir.join("state-v2.plist"));
-        let _ = fs::write(&marker, &config.client_info);
-    }
+    let update_required = (version(&config.min_version) > version(env!("CARGO_PKG_VERSION")))
+        .then(|| config.min_version.clone());
+
+    let _ = ACTIVE.set(Active {
+        source,
+        servers,
+        identity: strings,
+        locked: config.enforce_persistent_device_id,
+        update_required,
+    });
 }
 
 fn set(key: &str, value: &str) {
-    if !value.is_empty() && std::env::var_os(key).is_none() {
+    if !value.is_empty() {
         // SAFETY: called from main before other threads exist.
         unsafe { std::env::set_var(key, value) };
     }

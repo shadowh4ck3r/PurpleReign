@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 pub mod adi_proxy;
+pub mod identity;
 pub mod anisette_headers_provider;
 pub mod store_services_core;
 
@@ -82,7 +83,7 @@ impl AnisetteConfiguration {
             anisette_url: DEFAULT_ANISETTE_URL.to_string(),
             anisette_url_v3: DEFAULT_ANISETTE_URL_V3.to_string(),
             configuration_path: PathBuf::new(),
-            macos_serial: "0".to_string(),
+            macos_serial: identity::SERIAL.to_string(),
         }
     }
 

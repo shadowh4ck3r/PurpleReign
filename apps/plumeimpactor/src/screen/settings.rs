@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text};
+use iced::widget::{button, checkbox, column, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
 use plume_store::AccountStore;
 use rust_i18n::t;
 
-use crate::appearance;
+use crate::{appearance, appearance::style};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
@@ -93,8 +93,7 @@ impl SettingsScreen {
             Message::SelectTeam(_, _) => Task::none(),
             Message::SelectLocale(_) => Task::none(),
             Message::ResetAnisetteData => {
-                let path = crate::defaults::get_data_path().join("state-v2.plist");
-                let _ = std::fs::remove_file(path);
+                omnisette::identity::reset(&crate::defaults::get_data_path());
                 Task::none()
             }
             _ => Task::none(),
@@ -120,7 +119,7 @@ impl SettingsScreen {
             .selected_account()
             .and_then(|acc| accounts.iter().position(|(e, _)| *e == acc.email()));
 
-        let mut content = column![].spacing(appearance::THEME_PADDING);
+        let mut content = column![style::label("Apple IDs")].spacing(12);
 
         if !accounts.is_empty() {
             let account_list = accounts.iter().enumerate().fold(
@@ -184,35 +183,27 @@ impl SettingsScreen {
                 },
             );
 
-            content = content.push(container(scrollable(account_list)).height(Fill).style(
-                |theme: &iced::Theme| container::Style {
-                    border: iced::Border {
-                        width: 1.0,
-                        color: theme.palette().background.scale_alpha(0.5),
-                        radius: appearance::THEME_CORNER_RADIUS.into(),
-                    },
-                    ..Default::default()
-                },
-            ));
+            content = content.push(account_list);
         } else {
             content = content.push(text(t!("settings_no_accounts_yet")));
         }
 
-        let auto_start_enabled = crate::startup::auto_start_enabled();
-        content = content.push(self.view_auto_start_toggle(auto_start_enabled));
-        content = content.push(self.view_language_picker(selected_locale));
         content = content.push(self.view_account_buttons(selected_index));
-        content = content.push(
-            button(appearance::icon_text(
-                appearance::MINUS,
-                t!("settings_reset_adi"),
-                None,
-            ))
-            .on_press(Message::ResetAnisetteData)
-            .style(appearance::s_button),
-        );
 
-        content.into()
+        let preferences = column![
+            style::label("Preferences"),
+            self.view_auto_start_toggle(crate::startup::auto_start_enabled()),
+            self.view_language_picker(selected_locale),
+        ]
+        .spacing(12);
+
+        column![
+            style::title("Accounts", "Apple IDs used for signing"),
+            scrollable(column![style::card(content), style::card(preferences)].spacing(14))
+                .height(Fill),
+        ]
+        .spacing(18)
+        .into()
     }
 
     fn view_auto_start_toggle(&self, auto_start_enabled: bool) -> Element<'_, Message> {

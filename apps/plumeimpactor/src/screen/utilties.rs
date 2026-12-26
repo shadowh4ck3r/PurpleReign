@@ -2,6 +2,7 @@ use iced::widget::{button, column, container, row, rule, scrollable, text, toggl
 use iced::{Center, Color, Element, Task};
 use rust_i18n::t;
 
+use crate::appearance::style;
 use crate::appearance;
 use crate::defaults::get_data_path;
 use plume_utils::{Device, SignerAppReal};
@@ -382,7 +383,12 @@ impl UtilitiesScreen {
             content = content.push(apps_list);
         }
 
-        container(scrollable(content)).into()
+        column![
+            style::title("Device tools", "Pairing and trust"),
+            scrollable(style::card(content)).height(iced::Length::Fill),
+        ]
+        .spacing(18)
+        .into()
     }
 
     fn app_key(app: &SignerAppReal) -> String {

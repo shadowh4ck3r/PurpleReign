@@ -290,7 +290,7 @@ impl AnisetteClient {
                 machine_id,
                 one_time_password,
                 routing_info,
-                device_description: self.client_info.client_info.clone(),
+                device_description: gsa_client_info(),
                 local_user_id: encode_hex(&state.md_lu()),
                 device_unique_identifier: state.device_id(),
             }),
@@ -543,7 +543,7 @@ impl RemoteAnisetteProviderV3 {
         fs::create_dir_all(&self.configuration_path)?;
 
         // Reloaded on every attempt so a failed server cannot leave partial state behind.
-        let config_path = self.configuration_path.join("state-v2.plist");
+        let config_path = self.configuration_path.join(crate::identity::STATE_FILE);
         let state = self
             .state
             .insert(plist::from_file(&config_path).unwrap_or_else(|_| AnisetteState::new()));

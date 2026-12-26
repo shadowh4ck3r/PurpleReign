@@ -12,6 +12,7 @@ mod certificate_reset;
 mod defaults;
 mod macos_app;
 mod refresh;
+mod recent;
 mod remote_config;
 mod relaunch;
 mod screen;

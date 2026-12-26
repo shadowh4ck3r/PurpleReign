@@ -1,14 +1,12 @@
-use iced::widget::{button, column, container, image, row, text};
-use iced::{Center, Color, Element, Fill, Task};
-use plume_utils::Package;
+use iced::widget::{button, column, image, row, scrollable, text};
+use iced::{Center, Element, Fill, Task};
+use plume_utils::{Device, Package};
 use rust_i18n::t;
 
-use crate::appearance;
+use crate::{appearance, appearance::style, recent, screen::recents};
 use std::sync::OnceLock;
 
 const INSTALL_IMAGE: &[u8] = include_bytes!("./general.png");
-const INSTALL_IMAGE_HEIGHT: f32 = 130.0;
-const GITHUB_URL: &str = "https://github.com/shadowh4ck3r/PurpleReign";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -19,7 +17,6 @@ pub enum Message {
     FileSelected(Option<std::path::PathBuf>),
     NavigateToInstaller(plume_utils::Package),
     NavigateToUtilities,
-    OpenGitHub,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -65,70 +62,62 @@ impl GeneralScreen {
                 }
                 Task::none()
             }
-            Message::OpenGitHub => {
-                let _ = open::that(GITHUB_URL);
-                Task::none()
-            }
             _ => Task::none(),
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        static INSTALL_IMAGE_HANDLE: OnceLock<image::Handle> = OnceLock::new();
-        let image_handle =
-            INSTALL_IMAGE_HANDLE.get_or_init(|| image::Handle::from_bytes(INSTALL_IMAGE));
+    pub fn view<'a>(&'a self, device: Option<&Device>) -> Element<'a, Message> {
+        static LOGO: OnceLock<image::Handle> = OnceLock::new();
+        let logo = LOGO.get_or_init(|| image::Handle::from_bytes(INSTALL_IMAGE));
 
-        let screen_content = column![
-            container(text("")).height(appearance::THEME_PADDING * 2.0),
-            image(image_handle.clone()).height(INSTALL_IMAGE_HEIGHT),
-            text(t!("drag_and_drop"))
-                .size(appearance::THEME_FONT_SIZE + 7.0)
-                .color(Color::from_rgba(1.0, 1.0, 1.0, 0.3))
-        ]
-        .spacing(10)
-        .align_x(Center);
+        let device_info = match device {
+            Some(d) => column![
+                style::label("Connected device"),
+                text(d.name.clone()).size(20),
+                style::muted(d.udid.clone()),
+            ],
+            None => column![
+                style::label("Connected device"),
+                text("No device").size(20),
+                style::muted("Plug in your iPhone or iPad and tap Trust."),
+            ],
+        }
+        .spacing(6);
 
-        let footer_links = row![
-            button(appearance::icon_text(
-                appearance::STAR,
-                t!("star_us"),
-                Some(Color::from_rgb(0.79, 0.64, 1.0)),
-            ))
-            .on_press(Message::OpenGitHub)
-            .style(iced::widget::button::text)
-        ];
+        let device_card = style::card(
+            row![
+                device_info.width(Fill),
+                button(text("Device tools").size(13))
+                    .on_press(Message::NavigateToUtilities)
+                    .style(appearance::s_button)
+                    .padding([8, 16]),
+            ]
+            .align_y(Center),
+        );
+
+        let drop_zone = style::card(
+            column![
+                image(logo.clone()).height(110),
+                text("Drop an .ipa or .tipa here").size(18),
+                button(text("Choose file").size(14))
+                    .on_press(Message::OpenFileDialog)
+                    .style(appearance::p_button)
+                    .padding([10, 24]),
+            ]
+            .spacing(12)
+            .width(Fill)
+            .align_x(Center),
+        )
+        .padding(26);
 
         column![
-            container(screen_content).center(Fill).height(Fill),
-            container(footer_links).width(Fill),
-            self.view_buttons()
+            style::title("Workbench", "Drop an app, shape it, send it to your device"),
+            device_card,
+            drop_zone,
+            style::label("Recent"),
+            scrollable(recents::list(&recent::load(), 3)).height(Fill),
         ]
-        .into()
-    }
-
-    fn view_buttons(&self) -> Element<'_, Message> {
-        container(
-            row![
-                button(appearance::icon_text(
-                    appearance::WRENCH,
-                    t!("utilities"),
-                    None
-                ))
-                .on_press(Message::NavigateToUtilities)
-                .width(Fill)
-                .style(appearance::s_button),
-                button(appearance::icon_text(
-                    appearance::DOWNLOAD,
-                    t!("import_ipa"),
-                    None
-                ))
-                .on_press(Message::OpenFileDialog)
-                .width(Fill)
-                .style(appearance::s_button)
-            ]
-            .spacing(appearance::THEME_PADDING),
-        )
-        .width(Fill)
+        .spacing(14)
         .into()
     }
 }

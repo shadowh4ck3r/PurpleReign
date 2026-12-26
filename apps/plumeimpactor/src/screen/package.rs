@@ -7,7 +7,7 @@ use rust_i18n::t;
 use std::path::PathBuf;
 use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 
-use crate::appearance;
+use crate::{appearance, appearance::style};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -265,27 +265,37 @@ impl PackageScreen {
 
         let content = scrollable(
             row![
-                self.view_package_info_column(pkg),
-                self.view_options_column()
+                style::card(self.view_package_info_column(pkg)),
+                style::card(self.view_options_column())
             ]
-            .spacing(appearance::THEME_PADDING),
+            .spacing(14),
         );
 
         column![
+            style::title("Recipe", "What changes before this app is signed"),
             container(content).width(Fill).height(Fill),
             self.view_buttons(has_device)
         ]
-        .spacing(appearance::THEME_PADDING)
+        .spacing(16)
         .into()
     }
 
     fn view_no_package(&self) -> Element<'_, Message> {
         column![
-            text(t!("options_no_package")).size(32),
-            text(t!("options_go_back_and_get_package")).size(16),
+            style::title("Recipe", "What changes before this app is signed"),
+            style::card(
+                column![
+                    text("No app loaded").size(18),
+                    style::muted("Choose an .ipa on the Workbench first."),
+                    button(text("Go to Workbench"))
+                        .on_press(Message::Back)
+                        .style(appearance::p_button)
+                        .padding([8, 16]),
+                ]
+                .spacing(10)
+            ),
         ]
-        .spacing(appearance::THEME_PADDING)
-        .align_x(Center)
+        .spacing(16)
         .into()
     }
 
