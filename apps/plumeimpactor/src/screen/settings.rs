@@ -30,7 +30,8 @@ pub enum Message {
     TeamsLoaded(String, Vec<Team>),
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
-    ResetAnisetteData,
+    CheckQuota,
+    QuotaLoaded(Result<crate::subscriptions::Quota, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +69,8 @@ impl std::fmt::Display for LocaleChoice {
 pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
     loading_teams: Option<String>,
+    quota: Option<Result<crate::subscriptions::Quota, String>>,
+    checking_quota: bool,
 }
 
 impl SettingsScreen {
@@ -75,11 +78,17 @@ impl SettingsScreen {
         Self {
             teams: HashMap::new(),
             loading_teams: None,
+            quota: None,
+            checking_quota: false,
         }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::CheckQuota => {
+                self.checking_quota = true;
+                Task::none()
+            }
             Message::FetchTeams(ref email) => {
                 self.loading_teams = Some(email.clone());
                 Task::none()
@@ -92,8 +101,9 @@ impl SettingsScreen {
             Message::ToggleAutoStart(_) => Task::none(),
             Message::SelectTeam(_, _) => Task::none(),
             Message::SelectLocale(_) => Task::none(),
-            Message::ResetAnisetteData => {
-                omnisette::identity::reset(&crate::defaults::get_data_path());
+            Message::QuotaLoaded(result) => {
+                self.checking_quota = false;
+                self.quota = Some(result);
                 Task::none()
             }
             _ => Task::none(),
@@ -199,10 +209,41 @@ impl SettingsScreen {
 
         column![
             style::title("Accounts", "Apple IDs used for signing"),
-            scrollable(column![style::card(content), style::card(preferences)].spacing(14))
+            scrollable(
+                column![
+                    style::card(content),
+                    style::card(self.view_quota()),
+                    style::card(preferences)
+                ]
+                .spacing(14)
+            )
                 .height(Fill),
         ]
         .spacing(18)
+        .into()
+    }
+
+    fn view_quota(&self) -> Element<'_, Message> {
+        let mut list = column![style::label("App IDs")].spacing(8);
+        match &self.quota {
+            Some(Ok(q)) => {
+                list = list.push(text(match (q.available, q.maximum) {
+                    (Some(a), Some(m)) => format!("{a} of {m} left"),
+                    _ => format!("{} registered", q.identifiers.len()),
+                }));
+                for id in &q.identifiers {
+                    list = list.push(style::muted(id.clone()));
+                }
+            }
+            Some(Err(e)) => list = list.push(text(e.clone()).size(13).color(style::GOLD)),
+            None => list = list.push(style::muted("Free Apple IDs have a weekly App ID limit.")),
+        }
+        list.push(
+            button(text(if self.checking_quota { "Checking…" } else { "Check quota" }).size(13))
+                .on_press_maybe((!self.checking_quota).then_some(Message::CheckQuota))
+                .style(appearance::s_button)
+                .padding([8, 16]),
+        )
         .into()
     }
 

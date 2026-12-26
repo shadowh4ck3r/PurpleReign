@@ -173,6 +173,118 @@ impl Device {
         Ok(())
     }
 
+    fn provider(&self) -> Result<idevice::provider::UsbmuxdProvider, Error> {
+        let device = self
+            .usbmuxd_device
+            .as_ref()
+            .ok_or_else(|| Error::Other("Device is not connected".to_string()))?;
+        Ok(device.to_provider(
+            UsbmuxdAddr::from_env_var().unwrap_or_default(),
+            INSTALLATION_LABEL,
+        ))
+    }
+
+    pub fn is_wifi(&self) -> bool {
+        matches!(
+            self.usbmuxd_device.as_ref().map(|d| &d.connection_type),
+            Some(Connection::Network(_))
+        )
+    }
+
+    /// Lets this computer reach the device over Wi-Fi from now on. Run it over USB.
+    pub async fn enable_wifi(&self) -> Result<(), Error> {
+        let provider = self.provider()?;
+        let mut usbmuxd = UsbmuxdConnection::default().await?;
+        let pairing_file = usbmuxd.get_pair_record(&self.udid).await?;
+        let mut lockdown = LockdownClient::connect(&provider).await?;
+        lockdown.start_session(&pairing_file).await?;
+        lockdown
+            .set_value(
+                "EnableWifiDebugging",
+                true.into(),
+                Some("com.apple.mobile.wireless_lockdown"),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// User apps a debugger may attach to, as (bundle id, name).
+    pub async fn debuggable_apps(&self) -> Result<Vec<(String, String)>, Error> {
+        let provider = self.provider()?;
+        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        let apps = ic.get_apps(Some("User"), None).await?;
+        let mut found: Vec<(String, String)> = apps
+            .into_iter()
+            .filter(|(_, info)| {
+                info.as_dictionary()
+                    .and_then(|d| d.get("Entitlements"))
+                    .and_then(|e| e.as_dictionary())
+                    .and_then(|e| e.get("get-task-allow"))
+                    .and_then(|v| v.as_boolean())
+                    .unwrap_or(false)
+            })
+            .map(|(id, info)| {
+                let name = get_app_name_from_info(&info).unwrap_or_else(|| id.clone());
+                (id, name)
+            })
+            .collect();
+        found.sort_by(|a, b| a.1.cmp(&b.1));
+        Ok(found)
+    }
+
+    /// Launches the app paused, attaches the debugger and detaches, which leaves JIT
+    /// switched on. Needs iOS 17.4+, Developer Mode and a mounted developer disk image.
+    pub async fn enable_jit(&self, bundle_id: &str) -> Result<(), Error> {
+        use idevice::{
+            RsdService,
+            core_device::AppServiceClient,
+            core_device_proxy::CoreDeviceProxy,
+            debug_proxy::{DebugProxyClient, DebugserverCommand},
+            rsd::RsdHandshake,
+        };
+        let failed = |step: &str, e: String| Error::Other(format!("JIT: {step} failed: {e}"));
+
+        let provider = self.provider()?;
+        let proxy = CoreDeviceProxy::connect(&provider)
+            .await
+            .map_err(|e| failed("opening the tunnel (iOS 17.4+)", e.to_string()))?;
+        let port = proxy.tunnel_info().server_rsd_port;
+        let mut adapter = proxy
+            .create_software_tunnel()
+            .map_err(|e| failed("creating the tunnel", e.to_string()))?
+            .to_async_handle();
+        let stream = adapter
+            .connect(port)
+            .await
+            .map_err(|e| failed("connecting to the tunnel", e.to_string()))?;
+        let mut handshake = RsdHandshake::new(stream)
+            .await
+            .map_err(|e| failed("the handshake", e.to_string()))?;
+
+        let mut apps = AppServiceClient::connect_rsd(&mut adapter, &mut handshake)
+            .await
+            .map_err(|e| failed("reaching the app service", e.to_string()))?;
+        let mut debugger = DebugProxyClient::connect_rsd(&mut adapter, &mut handshake)
+            .await
+            .map_err(|e| failed("reaching the debugger (mount the developer image)", e.to_string()))?;
+
+        let launched = apps
+            .launch_application(bundle_id, &[], true, true, None, None, None)
+            .await
+            .map_err(|e| failed("launching the app", e.to_string()))?;
+
+        for command in [format!("vAttach;{:x}", launched.pid), "D".to_string()] {
+            let reply = debugger
+                .send_command(DebugserverCommand::new(command, Vec::new()))
+                .await
+                .map_err(|e| failed("attaching the debugger", e.to_string()))?;
+            if let Some(code) = reply.filter(|r| r.starts_with('E')) {
+                return Err(failed("attaching the debugger", code));
+            }
+        }
+        Ok(())
+    }
+
     pub async fn install_pairing_record(
         &self,
         identifier: &String,

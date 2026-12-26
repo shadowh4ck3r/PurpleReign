@@ -216,7 +216,13 @@ impl Impactor {
 
                 if let Some(daemon_devices) = REFRESH_DAEMON_DEVICES.get() {
                     if let Ok(mut devices) = daemon_devices.lock() {
-                        devices.insert(device.udid.clone(), device.clone());
+                        // Keep the cable connection when the same device is also on Wi-Fi.
+                        let has_cable = devices
+                            .get(&device.udid)
+                            .is_some_and(|d| !d.is_wifi());
+                        if !(device.is_wifi() && has_cable) {
+                            devices.insert(device.udid.clone(), device.clone());
+                        }
                     }
                 }
 
@@ -250,7 +256,10 @@ impl Impactor {
 
                 if let (Some(udid), Some(daemon_devices)) = (udid, REFRESH_DAEMON_DEVICES.get()) {
                     if let Ok(mut devices) = daemon_devices.lock() {
-                        devices.remove(&udid);
+                        match self.devices.iter().find(|d| d.udid == udid) {
+                            Some(other) => devices.insert(udid, other.clone()),
+                            None => devices.remove(&udid),
+                        };
                     }
                 }
 
@@ -546,6 +555,27 @@ impl Impactor {
             Message::SettingsScreen(msg) => {
                 if let ImpactorScreen::Settings(ref mut screen) = self.current_screen {
                     match msg {
+                        settings::Message::CheckQuota => {
+                            let account = self
+                                .account_store
+                                .as_ref()
+                                .and_then(|s| s.selected_account().cloned());
+                            let waiting = screen.update(msg).map(Message::SettingsScreen);
+                            let fetch = Task::perform(
+                                async move {
+                                    std::thread::spawn(move || {
+                                        let account = account.ok_or("Add an Apple ID first")?;
+                                        tokio::runtime::Runtime::new()
+                                            .map_err(|e| e.to_string())?
+                                            .block_on(subscriptions::fetch_quota(&account))
+                                    })
+                                    .join()
+                                    .unwrap_or_else(|_| Err("Quota check stopped".to_string()))
+                                },
+                                |r| Message::SettingsScreen(settings::Message::QuotaLoaded(r)),
+                            );
+                            Task::batch([waiting, fetch])
+                        }
                         settings::Message::ShowLogin => {
                             let (login_window, task) = login_window::LoginWindow::new();
                             let id = login_window.window_id().unwrap();

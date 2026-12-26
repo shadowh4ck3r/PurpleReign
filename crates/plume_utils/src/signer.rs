@@ -451,7 +451,12 @@ impl Signer {
             if self.options.embedding.single_profile {
                 if let Some(ent_path) = &self.options.custom_entitlements {
                     let ent_bytes = std::fs::read(ent_path)?;
-                    entitlements_xml = String::from_utf8_lossy(&ent_bytes).to_string();
+                    let custom = String::from_utf8_lossy(&ent_bytes).to_string();
+                    entitlements_xml = if self.options.mode == SignerMode::Pem {
+                        strip_restricted(&custom, &entitlements_xml)
+                    } else {
+                        custom
+                    };
                 }
             }
             settings.set_entitlements_xml(SettingsScope::Main, entitlements_xml)?;
@@ -475,5 +480,45 @@ impl Signer {
         settings.set_shallow(true);
 
         Ok(settings)
+    }
+}
+
+/// Keeps only the custom entitlements that the provisioning profile also grants.
+/// Anything else would make the device refuse the install.
+fn strip_restricted(custom: &str, granted: &str) -> String {
+    let parse = |xml: &str| {
+        plist::Value::from_reader_xml(xml.as_bytes())
+            .ok()
+            .and_then(|v| v.into_dictionary())
+    };
+    let (Some(wanted), Some(allowed)) = (parse(custom), parse(granted)) else {
+        return custom.to_string();
+    };
+    let mut kept = plist::Dictionary::new();
+    for (key, value) in wanted {
+        if allowed.contains_key(&key) {
+            kept.insert(key, value);
+        } else {
+            log::warn!("Removed restricted entitlement: {key}");
+        }
+    }
+    let mut out = Vec::new();
+    match plist::Value::Dictionary(kept).to_writer_xml(&mut out) {
+        Ok(()) => String::from_utf8_lossy(&out).to_string(),
+        Err(_) => custom.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod entitlement_tests {
+    #[test]
+    fn drops_what_the_profile_does_not_grant() {
+        let xml = |keys: &[&str]| {
+            let body: String = keys.iter().map(|k| format!("<key>{k}</key><true/>")).collect();
+            format!("<plist version=\"1.0\"><dict>{body}</dict></plist>")
+        };
+        let out = super::strip_restricted(&xml(&["allowed", "private"]), &xml(&["allowed"]));
+        assert!(out.contains("allowed"));
+        assert!(!out.contains("private"));
     }
 }

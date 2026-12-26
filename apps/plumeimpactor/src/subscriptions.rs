@@ -1,5 +1,5 @@
 use iced::{Subscription, window};
-use idevice::usbmuxd::{UsbmuxdConnection, UsbmuxdListenEvent};
+use idevice::usbmuxd::UsbmuxdConnection;
 use std::sync::Arc;
 use tray_icon::{TrayIconEvent, menu::MenuEvent};
 
@@ -37,32 +37,34 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                             }
                         }
 
-                        let Ok(mut muxer) = UsbmuxdConnection::default().await else {
-                            return;
-                        };
-
-                        if let Ok(devices) = muxer.get_devices().await {
-                            for dev in devices {
-                                let device = Device::new(dev).await;
-                                let _ = tx.unbounded_send(Message::DeviceConnected(device));
+                        // Ask again every few seconds, so Wi-Fi devices come back after
+                        // sleep or a dropped network.
+                        let mut known = std::collections::HashSet::new();
+                        loop {
+                            if let Ok(mut muxer) = UsbmuxdConnection::default().await {
+                                if let Ok(devices) = muxer.get_devices().await {
+                                    let present: std::collections::HashSet<u32> =
+                                        devices.iter().map(|d| d.device_id).collect();
+                                    for id in known.iter().filter(|id| !present.contains(id)) {
+                                        let _ = tx.unbounded_send(Message::DeviceDisconnected(*id));
+                                    }
+                                    known.retain(|id| present.contains(id));
+                                    for dev in devices {
+                                        if known.contains(&dev.device_id) {
+                                            continue;
+                                        }
+                                        let id = dev.device_id;
+                                        let device = Device::new(dev).await;
+                                        // No name yet means it did not answer. Try again.
+                                        if device.name.is_empty() && device.is_wifi() {
+                                            continue;
+                                        }
+                                        known.insert(id);
+                                        let _ = tx.unbounded_send(Message::DeviceConnected(device));
+                                    }
+                                }
                             }
-                        }
-
-                        let Ok(mut stream) = muxer.listen().await else {
-                            return;
-                        };
-
-                        while let Some(event) = stream.next().await {
-                            let msg = match event {
-                                Ok(UsbmuxdListenEvent::Connected(dev)) => {
-                                    Message::DeviceConnected(Device::new(dev).await)
-                                }
-                                Ok(UsbmuxdListenEvent::Disconnected(id)) => {
-                                    Message::DeviceDisconnected(id)
-                                }
-                                Err(_) => continue,
-                            };
-                            let _ = tx.unbounded_send(msg);
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                         }
                     });
                 });
@@ -415,17 +417,41 @@ pub(crate) async fn run_installation(
                 if !dev.is_mac {
                     send("Sending to device...".to_string(), 70);
 
-                    let tx_clone = tx.clone();
-                    dev.install_app(&package_file.bundle_dir(), move |progress: i32| {
-                        let tx = tx_clone.clone();
-                        // Some libraries expect this future to be processed.
-                        // We ensure it sends and resolves immediately.
-                        Box::pin(async move {
-                            let _ = tx.send(("Installing...".to_string(), 70 + (progress / 5)));
-                        })
-                    })
-                    .await
-                    .map_err(|e| format!("Install error: {}", e))?;
+                    let mut attempts = if dev.is_wifi() { 2 } else { 1 };
+                    loop {
+                        let tx_clone = tx.clone();
+                        let result = dev
+                            .install_app(&package_file.bundle_dir(), move |progress: i32| {
+                                let tx = tx_clone.clone();
+                                // Some libraries expect this future to be processed.
+                                // We ensure it sends and resolves immediately.
+                                Box::pin(async move {
+                                    let _ = tx.send((
+                                        "Installing...".to_string(),
+                                        70 + (progress / 5),
+                                    ));
+                                })
+                            })
+                            .await;
+                        match result {
+                            Ok(()) => break,
+                            Err(e) => {
+                                log::error!("Install failed (wifi: {}): {e:?}", dev.is_wifi());
+                                attempts -= 1;
+                                if attempts == 0 {
+                                    let over = if dev.is_wifi() { "Wi-Fi" } else { "USB" };
+                                    return Err(format!("Install error over {over}: {e}"));
+                                }
+                                send("Wi-Fi dropped, trying again...".to_string(), 70);
+                                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            }
+                        }
+                    }
+                    if !dev.is_wifi() {
+                        if let Err(e) = dev.enable_wifi().await {
+                            log::warn!("Could not turn on Wi-Fi access: {e}");
+                        }
+                    }
 
                     if options.app.supports_pairing_file() {
                         if let (Some(custom_identifier), Some(pairing_file_bundle_path)) = (
@@ -661,4 +687,45 @@ pub(crate) async fn fetch_teams(
             id: t.team_id,
         })
         .collect())
+}
+
+#[derive(Debug, Clone)]
+pub struct Quota {
+    pub available: Option<i64>,
+    pub maximum: Option<i64>,
+    pub identifiers: Vec<String>,
+}
+
+/// App IDs registered on the account's team, and how many are left.
+pub(crate) async fn fetch_quota(account: &plume_store::GsaAccount) -> Result<Quota, String> {
+    use plume_core::{AnisetteConfiguration, developer::DeveloperSession};
+
+    let session = DeveloperSession::new(
+        account.adsid().clone(),
+        account.xcode_gs_token().clone(),
+        AnisetteConfiguration::default().set_configuration_path(crate::defaults::get_data_path()),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut team = account.team_id().clone();
+    if team.is_empty() {
+        let teams = session.qh_list_teams().await.map_err(|e| e.to_string())?;
+        team = teams
+            .teams
+            .first()
+            .map(|t| t.team_id.clone())
+            .ok_or("No team on this account")?;
+    }
+
+    let list = session
+        .qh_list_app_ids(&team)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(Quota {
+        available: list.available_quantity,
+        maximum: list.max_quantity,
+        identifiers: list.app_ids.into_iter().map(|a| a.identifier).collect(),
+    })
 }

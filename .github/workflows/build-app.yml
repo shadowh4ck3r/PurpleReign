@@ -21,7 +21,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS"
           lipo -create -output "$APP/Contents/MacOS/PurpleReign" target/aarch64-apple-darwin/release/plumeimpactor target/x86_64-apple-darwin/release/plumeimpactor
           lipo -info "$APP/Contents/MacOS/PurpleReign"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.1.0" -c "Set :CFBundleVersion 3.1.0" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.2.0" -c "Set :CFBundleVersion 3.2.0" "$APP/Contents/Info.plist"
           cp LICENSE "$APP/Contents/Resources/LICENSE"
           codesign --force --deep --sign - "$APP"
           brew install create-dmg

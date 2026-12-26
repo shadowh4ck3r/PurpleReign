@@ -113,6 +113,10 @@ impl DeveloperSession {
 #[serde(rename_all = "camelCase")]
 pub struct AppIDsResponse {
     pub app_ids: Vec<AppID>,
+    #[serde(default)]
+    pub available_quantity: Option<i64>,
+    #[serde(default)]
+    pub max_quantity: Option<i64>,
     #[serde(flatten)]
     pub meta: QHResponseMeta,
 }

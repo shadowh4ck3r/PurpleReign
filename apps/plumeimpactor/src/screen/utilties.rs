@@ -48,6 +48,11 @@ pub enum Message {
     PairResult(Result<(), String>),
     InstallPairingResult(String, Result<(), String>),
     ToggleRPPairing(bool),
+    EnableWifi,
+    FindJitApps,
+    JitApps(Result<Vec<(String, String)>, String>),
+    EnableJit(String),
+    ActionDone(Result<&'static str, String>),
     ExportPairingFile,
     ExportPairingResult(Option<Result<(), String>>),
 }
@@ -61,6 +66,8 @@ pub struct UtilitiesScreen {
     loading: bool,
     trust_loading: bool,
     pub rppairing_enabled: bool,
+    jit_apps: Vec<(String, String)>,
+    busy: bool,
 }
 
 impl UtilitiesScreen {
@@ -73,6 +80,8 @@ impl UtilitiesScreen {
             loading: false,
             trust_loading: false,
             rppairing_enabled: false,
+            jit_apps: Vec::new(),
+            busy: false,
         };
 
         if screen.device.as_ref().map(|d| d.is_mac).unwrap_or(false) {
@@ -186,6 +195,63 @@ impl UtilitiesScreen {
                 } else {
                     Task::none()
                 }
+            }
+            Message::EnableWifi => {
+                let Some(device) = self.device.clone() else {
+                    return Task::none();
+                };
+                self.busy = true;
+                on_device(
+                    move || async move {
+                        device.enable_wifi().await.map_err(|e| e.to_string())?;
+                        Ok("Wi-Fi access is on. You can unplug.")
+                    },
+                    Message::ActionDone,
+                )
+            }
+            Message::FindJitApps => {
+                let Some(device) = self.device.clone() else {
+                    return Task::none();
+                };
+                self.busy = true;
+                on_device(
+                    move || async move { device.debuggable_apps().await.map_err(|e| e.to_string()) },
+                    Message::JitApps,
+                )
+            }
+            Message::JitApps(result) => {
+                self.busy = false;
+                match result {
+                    Ok(apps) => {
+                        self.status_message = apps.is_empty().then(|| {
+                            StatusMessage::error("No apps that allow JIT".to_string())
+                        });
+                        self.jit_apps = apps;
+                    }
+                    Err(e) => self.status_message = Some(StatusMessage::error(e)),
+                }
+                Task::none()
+            }
+            Message::EnableJit(bundle_id) => {
+                let Some(device) = self.device.clone() else {
+                    return Task::none();
+                };
+                self.busy = true;
+                on_device(
+                    move || async move {
+                        device.enable_jit(&bundle_id).await.map_err(|e| e.to_string())?;
+                        Ok("JIT is on. Open the app on your device.")
+                    },
+                    Message::ActionDone,
+                )
+            }
+            Message::ActionDone(result) => {
+                self.busy = false;
+                self.status_message = Some(match result {
+                    Ok(done) => StatusMessage::success(done),
+                    Err(e) => StatusMessage::error(e),
+                });
+                Task::none()
             }
             Message::ExportPairingFile => {
                 let Some(device) = self.device.clone() else {
@@ -341,6 +407,38 @@ impl UtilitiesScreen {
             );
         }
 
+        if self.device.as_ref().is_some_and(|d| !d.is_mac) {
+            let action = |label: &'static str, message: Message| {
+                button(text(label).align_x(Center))
+                    .on_press_maybe((!self.busy).then_some(message))
+                    .style(appearance::s_button)
+                    .width(iced::Length::Fill)
+            };
+            content = content.push(
+                row![
+                    action("Turn on Wi-Fi access", Message::EnableWifi),
+                    action("Apps for JIT (beta)", Message::FindJitApps),
+                ]
+                .spacing(appearance::THEME_PADDING),
+            );
+            if self.busy {
+                content = content.push(style::muted("Working…"));
+            }
+            for (id, name) in &self.jit_apps {
+                content = content.push(
+                    row![
+                        text(name.clone()).size(14).width(iced::Length::Fill),
+                        button(text("Enable JIT").size(13))
+                            .on_press_maybe(
+                                (!self.busy).then(|| Message::EnableJit(id.clone()))
+                            )
+                            .style(appearance::p_button),
+                    ]
+                    .align_y(Center),
+                );
+            }
+        }
+
         let toggle = toggler(self.rppairing_enabled)
             .label(t!("utilities_use_remote_pairing"))
             .on_toggle(Message::ToggleRPPairing);
@@ -394,4 +492,23 @@ impl UtilitiesScreen {
     fn app_key(app: &SignerAppReal) -> String {
         app.bundle_id.clone().unwrap_or_else(|| app.app.to_string())
     }
+}
+
+/// Runs device work on its own runtime, off the UI thread.
+fn on_device<T: Send + 'static, F: std::future::Future<Output = Result<T, String>>>(
+    work: impl FnOnce() -> F + Send + 'static,
+    done: impl Fn(Result<T, String>) -> Message + Send + 'static,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            std::thread::spawn(move || {
+                tokio::runtime::Runtime::new()
+                    .map_err(|e| e.to_string())?
+                    .block_on(work())
+            })
+            .join()
+            .unwrap_or_else(|_| Err("Device task stopped".to_string()))
+        },
+        done,
+    )
 }
