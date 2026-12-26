@@ -1,0 +1,38 @@
+name: Build macOS app
+on:
+  push:
+    branches: [main]
+    paths-ignore: [client-config.json]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: |
+          cargo build --release -p plumeimpactor --target aarch64-apple-darwin
+          cargo build --release -p plumeimpactor --target x86_64-apple-darwin
+          mkdir -p dist/dmg
+          APP=dist/dmg/PurpleReign.app
+          cp -R package/macos/Impactor.app "$APP"
+          mkdir -p "$APP/Contents/MacOS"
+          lipo -create -output "$APP/Contents/MacOS/PurpleReign" target/aarch64-apple-darwin/release/plumeimpactor target/x86_64-apple-darwin/release/plumeimpactor
+          lipo -info "$APP/Contents/MacOS/PurpleReign"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.0.0" -c "Set :CFBundleVersion 3.0.0" "$APP/Contents/Info.plist"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
+          codesign --force --deep --sign - "$APP"
+          brew install create-dmg
+          create-dmg --volname PurpleReign \
+            --volicon "$APP/Contents/Resources/AppIcon.icns" \
+            --background package/macos/background.png \
+            --window-size 660 400 --icon-size 110 \
+            --icon PurpleReign.app 170 200 \
+            --app-drop-link 490 200 \
+            dist/PurpleReign.dmg dist/dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PurpleReign-macos-universal
+          path: dist/PurpleReign.dmg
