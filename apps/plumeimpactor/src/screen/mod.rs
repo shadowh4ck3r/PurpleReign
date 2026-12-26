@@ -1,3 +1,4 @@
+mod confetti;
 pub(crate) mod general;
 mod package;
 mod progress;
@@ -44,6 +45,7 @@ pub enum Message {
     // Device management
     ComboBoxSelected(String),
     InstallAllToggled(bool),
+    ConfettiFrame,
     OpenSailorsLoot,
     DeviceConnected(Device),
     DeviceDisconnected(u32),
@@ -99,6 +101,7 @@ pub struct Impactor {
     devices: Vec<Device>,
     selected_device: Option<Device>,
     install_all: bool,
+    confetti: Option<confetti::Confetti>,
     tray: Option<ImpactorTray>,
     main_window: Option<window::Id>,
     account_store: Option<AccountStore>,
@@ -158,6 +161,7 @@ impl Impactor {
                 devices: Vec::new(),
                 selected_device: None,
                 install_all: false,
+                confetti: None,
                 tray: Some(tray),
                 main_window,
                 account_store: Some(store),
@@ -189,6 +193,12 @@ impl Impactor {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::ConfettiFrame => {
+                if self.confetti.is_some_and(|c| c.finished()) {
+                    self.confetti = None;
+                }
+                Task::none()
+            }
             Message::InstallAllToggled(on) => {
                 self.install_all = on;
                 Task::none()
@@ -749,6 +759,10 @@ impl Impactor {
             }
             Message::ProgressScreen(msg) => {
                 if let ImpactorScreen::Progress(ref mut screen) = self.current_screen {
+                    // 100 is only sent once every device has installed successfully.
+                    if matches!(msg, progress::Message::InstallationProgress(_, 100)) {
+                        self.confetti = Some(confetti::Confetti::new());
+                    }
                     match msg {
                         progress::Message::Back => Task::done(Message::PreviousScreen),
                         progress::Message::InstallationFinished => {
@@ -942,7 +956,15 @@ impl Impactor {
             None
         });
 
+        // Redraw every frame, but only while confetti is falling.
+        let confetti_subscription = if self.confetti.is_some() {
+            window::frames().map(|_| Message::ConfettiFrame)
+        } else {
+            Subscription::none()
+        };
+
         Subscription::batch(vec![
+            confetti_subscription,
             device_subscription,
             tray_subscription,
             hover_subscription,
@@ -971,11 +993,15 @@ impl Impactor {
         ]
         .into();
 
-        if self.certificate_reset_queue.front().is_some() {
-            stack![base, self.view_certificate_reset_prompt()].into()
+        // Always a stack, so the page underneath keeps its state when confetti starts.
+        let top: Element<'_, Message> = if self.certificate_reset_queue.front().is_some() {
+            self.view_certificate_reset_prompt()
+        } else if let Some(confetti) = self.confetti {
+            iced::widget::canvas(confetti).width(Fill).height(Fill).into()
         } else {
-            base
-        }
+            text("").into()
+        };
+        stack![base, top].into()
     }
 
     fn view_current_screen(&self, has_device: bool) -> Element<'_, Message> {

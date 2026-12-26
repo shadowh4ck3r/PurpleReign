@@ -35,7 +35,15 @@ fn probe() -> Vec<(String, Result<u16, String>)> {
 
         let apple = async {
             let client = plume_core::client().map_err(|e| e.to_string())?;
-            let mut request = client.get(APPLE).timeout(Duration::from_secs(8));
+            // Apple can refuse a bare request with 503, so ask the way a sign-in does.
+            let mut request = client
+                .post(APPLE)
+                .timeout(Duration::from_secs(8))
+                .header("Content-Type", "text/x-xml-plist")
+                .header("Accept", "*/*")
+                .header("X-Apple-I-Client-Bundle-Id", "dev.khcrysalis.PlumeImpactor")
+                .header("X-Apple-Client-App-Name", "Impactor")
+                .body("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict/></plist>");
             if let Some(a) = active {
                 request = request
                     .header("X-Mme-Client-Info", &a.identity.client_info)
