@@ -43,6 +43,8 @@ pub enum Message {
 
     // Device management
     ComboBoxSelected(String),
+    InstallAllToggled(bool),
+    OpenSailorsLoot,
     DeviceConnected(Device),
     DeviceDisconnected(u32),
 
@@ -96,6 +98,7 @@ pub struct Impactor {
     installer_screen: Option<package::PackageScreen>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
+    install_all: bool,
     tray: Option<ImpactorTray>,
     main_window: Option<window::Id>,
     account_store: Option<AccountStore>,
@@ -114,6 +117,7 @@ pub enum ImpactorScreenType {
     Progress,
     Status,
     Recent,
+    Credits,
 }
 
 enum ImpactorScreen {
@@ -124,6 +128,7 @@ enum ImpactorScreen {
     Progress(progress::ProgressScreen),
     Status(status::StatusScreen),
     Recent,
+    Credits,
 }
 
 impl Impactor {
@@ -152,6 +157,7 @@ impl Impactor {
                 installer_screen: None,
                 devices: Vec::new(),
                 selected_device: None,
+                install_all: false,
                 tray: Some(tray),
                 main_window,
                 account_store: Some(store),
@@ -183,6 +189,14 @@ impl Impactor {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::InstallAllToggled(on) => {
+                self.install_all = on;
+                Task::none()
+            }
+            Message::OpenSailorsLoot => {
+                let _ = open::that("https://sailorsloot.xyz");
+                Task::none()
+            }
             Message::ComboBoxSelected(value) => {
                 self.selected_device = self
                     .devices
@@ -325,6 +339,7 @@ impl Impactor {
                         return Task::done(Message::StatusScreen(status::Message::Check));
                     }
                     ImpactorScreenType::Recent => {}
+                    ImpactorScreenType::Credits => self.current_screen = ImpactorScreen::Credits,
                     other => self.navigate_to_screen(other),
                 }
                 Task::none()
@@ -351,7 +366,7 @@ impl Impactor {
                     ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
                     ImpactorScreen::Settings(_) => return Task::none(),
                     ImpactorScreen::Progress(_) => return Task::none(),
-                    ImpactorScreen::Status(_) | ImpactorScreen::Recent => return Task::none(),
+                    ImpactorScreen::Status(_) | ImpactorScreen::Recent | ImpactorScreen::Credits => return Task::none(),
                 };
 
                 self.navigate_to_screen(next_screen);
@@ -359,7 +374,7 @@ impl Impactor {
             }
             Message::PreviousScreen => match &self.current_screen {
                 ImpactorScreen::Main(_) => Task::none(),
-                ImpactorScreen::Status(_) | ImpactorScreen::Recent => {
+                ImpactorScreen::Status(_) | ImpactorScreen::Recent | ImpactorScreen::Credits => {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
                 }
@@ -978,6 +993,7 @@ impl Impactor {
             ImpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
             ImpactorScreen::Status(screen) => screen.view().map(Message::StatusScreen),
             ImpactorScreen::Recent => recents::view(),
+            ImpactorScreen::Credits => credits(),
         }
     }
 
@@ -989,6 +1005,7 @@ impl Impactor {
             ImpactorScreen::Settings(_) => T::Settings,
             ImpactorScreen::Status(_) => T::Status,
             ImpactorScreen::Recent => T::Recent,
+            ImpactorScreen::Credits => T::Credits,
         };
         let busy = matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing);
         let item = |icon, name: &'static str, tab: T| {
@@ -1012,8 +1029,9 @@ impl Impactor {
                 item(appearance::GEAR, "Accounts", T::Settings),
                 item(appearance::STAR, "Apple status", T::Status),
                 item(appearance::DOWNLOAD, "Recent apps", T::Recent),
+                item(appearance::STAR, "Credits", T::Credits),
                 container(text("")).height(Fill),
-                style::muted(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                version_line(),
             ]
             .spacing(6),
         )
@@ -1024,7 +1042,18 @@ impl Impactor {
         let device_names: Vec<String> = self.devices.iter().map(|d| d.to_string()).collect();
         let selected = self.selected_device.as_ref().map(|d| d.to_string());
 
+        let count = self.install_targets().len();
+        let all: Element<'_, Message> = if count > 1 {
+            iced::widget::checkbox(self.install_all)
+                .label(format!("Install on all {count} devices"))
+                .on_toggle(Message::InstallAllToggled)
+                .into()
+        } else {
+            text("").into()
+        };
+
         row![
+            all,
             container(text("")).width(Fill),
             pick_list(device_names, selected, Message::ComboBoxSelected)
                 .style(appearance::s_pick_list)
@@ -1032,6 +1061,19 @@ impl Impactor {
                 .width(250),
         ]
         .into()
+    }
+
+    /// Every plugged-in or Wi-Fi device once, preferring the USB connection.
+    fn install_targets(&self) -> Vec<Device> {
+        let mut targets: Vec<Device> = Vec::new();
+        for device in self.devices.iter().filter(|d| !d.is_mac) {
+            match targets.iter_mut().find(|d| d.udid == device.udid) {
+                Some(seen) if seen.is_wifi() && !device.is_wifi() => *seen = device.clone(),
+                Some(_) => {}
+                None => targets.push(device.clone()),
+            }
+        }
+        targets
     }
 
     fn view_certificate_reset_prompt(&self) -> Element<'_, Message> {
@@ -1120,7 +1162,12 @@ impl Impactor {
                 return Task::none();
             };
 
-            let device = self.selected_device.clone();
+            let all = self.install_targets();
+            let devices: Vec<Option<Device>> = if self.install_all && all.len() > 1 {
+                all.into_iter().map(Some).collect()
+            } else {
+                vec![self.selected_device.clone()]
+            };
             let options = installer.options.clone();
             let account = self
                 .account_store
@@ -1161,35 +1208,62 @@ impl Impactor {
                     .clone()
                     .or_else(|| package.get_version())
                     .unwrap_or_default(),
-                device: device
-                    .as_ref()
-                    .map(|d| d.name.clone())
-                    .unwrap_or_else(|| "Exported".to_string()),
+                device: "Exported".to_string(),
                 when: chrono::Utc::now(),
             };
 
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Runtime::new().unwrap();
-                let tx_error = tx.clone();
-                rt.block_on(async move {
-                    match subscriptions::run_installation(
-                        &package,
-                        device.as_ref(),
-                        &options,
-                        account.as_ref(),
-                        store.as_mut(),
-                        &tx,
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            crate::recent::record(entry);
-                            let _ = tx.send(("Installation complete!".to_string(), 100));
-                        }
-                        Err(e) => {
-                            let _ = tx_error.send((format!("Error: {}", e), -1));
+                    rt.block_on(async move {
+                    let total = devices.len();
+                    let mut failed = Vec::new();
+                    for (index, device) in devices.iter().enumerate() {
+                        let name = device
+                            .as_ref()
+                            .map(|d| d.name.clone())
+                            .unwrap_or_else(|| "Exported".to_string());
+
+                        // Label each device's progress and hold back 100% until the end.
+                        let (step_tx, step_rx) = std::sync::mpsc::channel::<(String, i32)>();
+                        let out = tx.clone();
+                        let label = if total > 1 {
+                            format!("[{}/{total} {name}] ", index + 1)
+                        } else {
+                            String::new()
+                        };
+                        let forward = std::thread::spawn(move || {
+                            for (status, progress) in step_rx {
+                                let _ = out.send((format!("{label}{status}"), progress.min(99)));
+                            }
+                        });
+
+                        let result = subscriptions::run_installation(
+                            &package,
+                            device.as_ref(),
+                            &options,
+                            account.as_ref(),
+                            store.as_mut(),
+                            &step_tx,
+                        )
+                        .await;
+                        drop(step_tx);
+                        let _ = forward.join();
+
+                        match result {
+                            Ok(()) => crate::recent::record(crate::recent::Entry {
+                                device: name,
+                                when: chrono::Utc::now(),
+                                ..entry.clone()
+                            }),
+                            Err(e) if total > 1 => failed.push(format!("{name}: {e}")),
+                            Err(e) => failed.push(e),
                         }
                     }
+                    let _ = if failed.is_empty() {
+                        tx.send(("Installation complete!".to_string(), 100))
+                    } else {
+                        tx.send((format!("Error: {}", failed.join("; ")), -1))
+                    };
                 });
             });
 
@@ -1198,6 +1272,46 @@ impl Impactor {
             Task::none()
         }
     }
+}
+
+/// "v3.4.0 powered by SailorsLoot", with the name linking to the site.
+fn version_line<'a>() -> Element<'a, Message> {
+    column![
+        style::muted(concat!("v", env!("CARGO_PKG_VERSION"), " powered by")),
+        button(text("SailorsLoot").size(12).color(style::LILAC))
+            .on_press(Message::OpenSailorsLoot)
+            .style(button::text)
+            .padding(0),
+    ]
+    .spacing(2)
+    .into()
+}
+
+fn credits<'a>() -> Element<'a, Message> {
+    static ICON: std::sync::OnceLock<image::Handle> = std::sync::OnceLock::new();
+    let icon = ICON.get_or_init(|| {
+        image::Handle::from_bytes(
+            include_bytes!("./general.png")
+                .as_slice(),
+        )
+    });
+
+    column![
+        style::title("Credits", "Who made this"),
+        style::card(
+            column![
+                image(icon.clone()).height(140),
+                text("PurpleReign").size(24),
+                text("shadowh4ck3r").size(16).color(style::LILAC),
+                version_line(),
+            ]
+            .spacing(10)
+            .width(Fill)
+            .align_x(iced::Center),
+        ),
+    ]
+    .spacing(18)
+    .into()
 }
 
 /// The name in the rail, with the app icon standing in for the "u".

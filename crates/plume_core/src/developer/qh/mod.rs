@@ -9,6 +9,45 @@ pub mod teams;
 use crate::developer::DeveloperSession;
 use plist::Integer;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::Error;
+
+/// Decodes a developer portal reply, naming the request and the field types on failure.
+/// Values are left out because replies can carry private data.
+pub(crate) fn parse_reply<T: DeserializeOwned>(
+    what: &str,
+    reply: plist::Dictionary,
+) -> Result<T, Error> {
+    let value = plist::Value::Dictionary(reply);
+    plist::from_value(&value).map_err(|source| Error::PlistParse {
+        context: format!("Apple's {what} reply [{}]", shape(&value)),
+        source,
+    })
+}
+
+fn shape(value: &plist::Value) -> String {
+    use plist::Value as V;
+    let kind = |v: &V| match v {
+        V::Array(_) => "array",
+        V::Dictionary(_) => "dict",
+        V::Boolean(_) => "bool",
+        V::Integer(_) => "int",
+        V::String(_) => "string",
+        V::Data(_) => "data",
+        V::Date(_) => "date",
+        _ => "other",
+    };
+    value
+        .as_dictionary()
+        .map(|d| {
+            d.iter()
+                .map(|(k, v)| format!("{k}:{}", kind(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default()
+}
 
 #[allow(dead_code)]
 #[derive(Deserialize, Debug)]

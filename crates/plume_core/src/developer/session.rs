@@ -112,12 +112,16 @@ impl DeveloperSession {
 
         let response = request_builder.body(buffer).send().await?;
         let response_bytes = response.bytes().await?;
-        let response_dict: Dictionary = plist::from_bytes(&response_bytes)?;
+        let response_dict: Dictionary =
+            plist::from_bytes(&response_bytes).map_err(|source| Error::PlistParse {
+                context: format!("the reply from {url}"),
+                source,
+            })?;
 
         log::debug!("QH Response from {}: {:?}", url, response_dict);
 
         let response_meta: QHResponseMeta =
-            plist::from_value(&Value::Dictionary(response_dict.clone()))?;
+            crate::developer::qh::parse_reply("status", response_dict.clone())?;
 
         if response_meta.result_code.as_signed().unwrap_or(0) != 0 {
             return Err(response_meta.to_error(url.to_string()));

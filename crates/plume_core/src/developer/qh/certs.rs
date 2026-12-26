@@ -15,7 +15,8 @@ impl DeveloperSession {
         body.insert("teamId".to_string(), Value::String(team_id.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: CertsResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: CertsResponse =
+            super::parse_reply("certs CertsResponse", response)?;
 
         Ok(response_data)
     }
@@ -35,7 +36,8 @@ impl DeveloperSession {
         );
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: QHResponseMeta = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: QHResponseMeta =
+            super::parse_reply("certs QHResponseMeta", response)?;
 
         Ok(response_data)
     }
@@ -61,7 +63,8 @@ impl DeveloperSession {
         );
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: CsrResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: CsrResponse =
+            super::parse_reply("certs CsrResponse", response)?;
 
         Ok(response_data)
     }

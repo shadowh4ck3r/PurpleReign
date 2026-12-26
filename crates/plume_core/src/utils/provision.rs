@@ -96,7 +96,10 @@ impl MobileProvision {
             .ok_or(Error::ProvisioningEntitlementsUnknown)?
             + 8;
         let plist_data = &data[start..end];
-        let plist = plist::Value::from_reader_xml(plist_data)?;
+        let plist = plist::Value::from_reader_xml(plist_data).map_err(|source| crate::Error::PlistParse {
+            context: "the provisioning profile".into(),
+            source,
+        })?;
 
         let expiration_date = plist
             .as_dictionary()

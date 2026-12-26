@@ -30,7 +30,10 @@ pub async fn parse_response(
     }
     
     let text = res.text().await?;
-    let res: plist::Dictionary = plist::from_bytes(text.as_bytes())?;
+    let res: plist::Dictionary = plist::from_bytes(text.as_bytes()).map_err(|source| crate::Error::PlistParse {
+            context: "Apple's sign-in reply".into(),
+            source,
+        })?;
     let res: plist::Value = res.get("Response").unwrap().to_owned();
     match res {
         plist::Value::Dictionary(dict) => Ok(dict),

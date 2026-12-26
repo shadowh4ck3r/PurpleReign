@@ -47,6 +47,11 @@ pub enum Error {
     Parse, // TODO: better parsing errors
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Could not read {context}: {source}")]
+    PlistParse {
+        context: String,
+        source: plist::Error,
+    },
     #[error("Plist error: {0}")]
     Plist(#[from] plist::Error),
     #[error("Codesign error: {0}")]

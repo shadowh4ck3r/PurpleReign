@@ -1,4 +1,4 @@
-use plist::{Date, Integer, Value};
+use plist::{Date, Integer};
 use serde::Deserialize;
 
 use crate::Error;
@@ -11,7 +11,8 @@ impl DeveloperSession {
         let endpoint = developer_endpoint!("/QH65B2/listTeams.action");
 
         let response = self.qh_send_request(&endpoint, None).await?;
-        let response_data: TeamsResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: TeamsResponse =
+            super::parse_reply("teams TeamsResponse", response)?;
 
         Ok(response_data)
     }

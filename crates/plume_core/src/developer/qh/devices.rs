@@ -14,7 +14,8 @@ impl DeveloperSession {
         body.insert("teamId".to_string(), Value::String(team_id.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: DevicesResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: DevicesResponse =
+            super::parse_reply("devices DevicesResponse", response)?;
 
         Ok(response_data)
     }
@@ -36,7 +37,8 @@ impl DeveloperSession {
         );
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: DeviceResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: DeviceResponse =
+            super::parse_reply("devices DeviceResponse", response)?;
 
         Ok(response_data)
     }

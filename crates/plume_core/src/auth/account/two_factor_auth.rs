@@ -96,7 +96,10 @@ impl Account {
             .send()
             .await?;
 
-        let res: plist::Dictionary = plist::from_bytes(res.text().await?.as_bytes())?;
+        let res: plist::Dictionary = plist::from_bytes(res.text().await?.as_bytes()).map_err(|source| crate::Error::PlistParse {
+            context: "Apple's two-factor reply".into(),
+            source,
+        })?;
 
         super::check_error(&res)?;
 

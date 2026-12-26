@@ -15,7 +15,16 @@ impl DeveloperSession {
         body.insert("teamId".to_string(), Value::String(team_id.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: AppIDsResponse = plist::from_value(&Value::Dictionary(response))?;
+        // Read the quota by hand: plist cannot decode Option<integer> in a struct
+        // that also uses serde(flatten), and fails the whole reply.
+        let number = |key: &str| response.get(key).and_then(Value::as_signed_integer);
+        let available = number("availableQuantity");
+        let maximum = number("maxQuantity");
+
+        let mut response_data: AppIDsResponse =
+            super::parse_reply("app_ids AppIDsResponse", response)?;
+        response_data.available_quantity = available;
+        response_data.max_quantity = maximum;
 
         Ok(response_data)
     }
@@ -34,7 +43,8 @@ impl DeveloperSession {
         body.insert("identifier".to_string(), Value::String(identifier.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: AppIDResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: AppIDResponse =
+            super::parse_reply("app_ids AppIDResponse", response)?;
 
         Ok(response_data)
     }
@@ -51,7 +61,8 @@ impl DeveloperSession {
         body.insert("appIdId".to_string(), Value::String(app_id_id.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: QHResponseMeta = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: QHResponseMeta =
+            super::parse_reply("app_ids QHResponseMeta", response)?;
 
         Ok(response_data)
     }
@@ -73,7 +84,8 @@ impl DeveloperSession {
         }
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: AppIDResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: AppIDResponse =
+            super::parse_reply("app_ids AppIDResponse", response)?;
 
         Ok(response_data)
     }
@@ -113,9 +125,9 @@ impl DeveloperSession {
 #[serde(rename_all = "camelCase")]
 pub struct AppIDsResponse {
     pub app_ids: Vec<AppID>,
-    #[serde(default)]
+    #[serde(skip)]
     pub available_quantity: Option<i64>,
-    #[serde(default)]
+    #[serde(skip)]
     pub max_quantity: Option<i64>,
     #[serde(flatten)]
     pub meta: QHResponseMeta,
@@ -188,4 +200,25 @@ impl Features {
     // pub fn get_feature_for_entitlement(entitlement: &str) -> Option<&'static str> {
 
     // }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+    use crate::developer::qh::parse_reply;
+
+    #[test]
+    fn app_id_reply_with_quota_numbers_decodes() {
+        let mut reply = Dictionary::new();
+        for key in ["creationTimestamp", "userLocale", "protocolVersion", "responseId"] {
+            reply.insert(key.into(), Value::String("x".into()));
+        }
+        reply.insert("resultCode".into(), Value::Integer(0.into()));
+        reply.insert("availableQuantity".into(), Value::Integer(7.into()));
+        reply.insert("maxQuantity".into(), Value::Integer(10.into()));
+        reply.insert("appIds".into(), Value::Array(Vec::new()));
+
+        let decoded: AppIDsResponse = parse_reply("test", reply).unwrap();
+        assert!(decoded.app_ids.is_empty());
+    }
 }

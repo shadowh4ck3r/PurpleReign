@@ -19,7 +19,8 @@ impl DeveloperSession {
         body.insert("appIdId".to_string(), Value::String(app_id_id.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: ProfilesResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: ProfilesResponse =
+            super::parse_reply("profile ProfilesResponse", response)?;
 
         Ok(response_data)
     }

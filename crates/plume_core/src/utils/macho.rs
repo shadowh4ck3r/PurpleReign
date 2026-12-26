@@ -104,7 +104,10 @@ impl<'a> MachOExt for MachOBinary<'a> {
     fn embedded_entitlements(&self) -> Result<Option<Dictionary>, Error> {
         if let Some(embedded_sig) = self.code_signature()? {
             if let Ok(Some(slot)) = embedded_sig.entitlements() {
-                let value = Value::from_reader_xml(slot.to_string().as_bytes())?;
+                let value = Value::from_reader_xml(slot.to_string().as_bytes()).map_err(|source| crate::Error::PlistParse {
+            context: "the app's embedded entitlements".into(),
+            source,
+        })?;
                 if let Value::Dictionary(dict) = value {
                     return Ok(Some(dict));
                 }

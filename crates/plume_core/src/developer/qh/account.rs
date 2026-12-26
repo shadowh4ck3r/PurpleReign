@@ -17,7 +17,8 @@ impl DeveloperSession {
         body.insert("teamId".to_string(), Value::String(team_id.clone()));
 
         let response = self.qh_send_request(&endpoint, Some(body)).await?;
-        let response_data: ViewDeveloperResponse = plist::from_value(&Value::Dictionary(response))?;
+        let response_data: ViewDeveloperResponse =
+            super::parse_reply("account ViewDeveloperResponse", response)?;
 
         Ok(response_data)
     }

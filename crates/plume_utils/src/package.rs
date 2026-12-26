@@ -165,6 +165,9 @@ impl Package {
     pub fn get_package_bundle(&self) -> Result<Bundle, Error> {
         let file = fs::File::open(&self.package_file)?;
         let mut archive = ZipArchive::new(file)?;
+        if self.stage_payload_dir.exists() {
+            fs::remove_dir_all(&self.stage_payload_dir)?;
+        }
         archive.extract(&self.stage_dir)?;
 
         let app_dir = fs::read_dir(&self.stage_payload_dir)?
