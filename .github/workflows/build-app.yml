@@ -2,8 +2,11 @@ name: Build macOS app
 on:
   push:
     branches: [main]
+    tags: ['v*']
     paths-ignore: [client-config.json]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-latest
@@ -36,3 +39,11 @@ jobs:
         with:
           name: PurpleReign-macos-universal
           path: dist/PurpleReign.dmg
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/PurpleReign.dmg \
+            --title "PurpleReign ${GITHUB_REF_NAME#v}" \
+            --notes "macOS universal build (Apple silicon and Intel). Open the .dmg and drag PurpleReign into Applications."

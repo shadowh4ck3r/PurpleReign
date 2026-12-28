@@ -37,10 +37,8 @@ Drop an app, shape it, send it to your device.
 
 ## Download
 
-1. Open the [Actions tab](https://github.com/shadowh4ck3r/PurpleReign/actions/workflows/build-app.yml) (you need to be signed in to GitHub).
-2. Open the latest successful **Build macOS app** run.
-3. Download `PurpleReign-macos-universal` and unzip it.
-4. Open `PurpleReign.dmg` and drag PurpleReign into Applications.
+1. Get `PurpleReign.dmg` from the [latest release](https://github.com/shadowh4ck3r/PurpleReign/releases/latest).
+2. Open it and drag PurpleReign into Applications.
 
 The build runs on Apple silicon and Intel Macs.
 
